@@ -2,7 +2,6 @@ import dotenv from "dotenv";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
-import { LLM_PROVIDERS } from "./constants.js";
 
 // Resolve repo-root .env relative to this file (works identically under src/ and dist/,
 // regardless of process.cwd()). Existing process.env values take precedence.
@@ -13,7 +12,10 @@ dotenv.config({ path: repoEnvPath, override: false });
 const emptyToUndefined = (value: unknown): unknown =>
   typeof value === "string" && value.trim() === "" ? undefined : value;
 
-const optionalString = z.preprocess(emptyToUndefined, z.string().min(1).optional());
+const optionalString = z.preprocess(
+  emptyToUndefined,
+  z.string().min(1).optional(),
+);
 
 const EnvSchema = z
   .object({
@@ -32,17 +34,14 @@ const EnvSchema = z
     EVAL_MODE: z
       .enum(["true", "false"])
       .optional()
-      .default("true")
-      .transform((value: string) => value === "true"),
-    LLM_PROVIDER: z.preprocess(
-      emptyToUndefined,
-      z.enum(LLM_PROVIDERS).optional(),
-    ),
+      .default("false")
+      .transform((value) => value === "true"),
+    // Provider-agnostic OpenAI-compatible LLM config (swap providers via env only).
+    LLM_BASE_URL: z.preprocess(emptyToUndefined, z.string().url().optional()),
+    LLM_API_KEY: optionalString,
     LLM_MODEL: optionalString,
-    GEMINI_API_KEY: optionalString,
-    OPENAI_API_KEY: optionalString,
-    GROQ_API_KEY: optionalString,
-    OPENROUTER_API_KEY: optionalString,
+    LLM_INPUT_COST_PER_1M: z.coerce.number().min(0).default(0),
+    LLM_OUTPUT_COST_PER_1M: z.coerce.number().min(0).default(0),
   })
   .superRefine((env, ctx) => {
     if (
@@ -60,19 +59,29 @@ const EnvSchema = z
       });
     }
 
-    if (env.LLM_PROVIDER) {
-      const keyByProvider = {
-        gemini: ["GEMINI_API_KEY", env.GEMINI_API_KEY],
-        openai: ["OPENAI_API_KEY", env.OPENAI_API_KEY],
-        groq: ["GROQ_API_KEY", env.GROQ_API_KEY],
-        openrouter: ["OPENROUTER_API_KEY", env.OPENROUTER_API_KEY],
-      } as const;
-      const [keyName, keyValue] = keyByProvider[env.LLM_PROVIDER];
-      if (!keyValue) {
+    const anyLlmVar = Boolean(
+      env.LLM_BASE_URL || env.LLM_API_KEY || env.LLM_MODEL,
+    );
+    if (anyLlmVar) {
+      if (!env.LLM_BASE_URL) {
         ctx.addIssue({
           code: z.ZodIssueCode.custom,
-          path: [keyName],
-          message: `${keyName} is required when LLM_PROVIDER="${env.LLM_PROVIDER}"`,
+          path: ["LLM_BASE_URL"],
+          message: "LLM_BASE_URL is required when LLM env vars are set",
+        });
+      }
+      if (!env.LLM_API_KEY) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ["LLM_API_KEY"],
+          message: "LLM_API_KEY is required when LLM env vars are set",
+        });
+      }
+      if (!env.LLM_MODEL) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ["LLM_MODEL"],
+          message: "LLM_MODEL is required when LLM env vars are set",
         });
       }
     }

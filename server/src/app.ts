@@ -4,6 +4,13 @@ import express, {
   type Request,
   type Response,
 } from "express";
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { createAgentRouter } from "./agent/agent.routes.js";
+import { createAgentService } from "./agent/agent.service.js";
+import { createChatRepository } from "./agent/chat.repo.js";
+import { createLlmClientFromConfig } from "./agent/llm-client.js";
 import type { AppConfig } from "./config.js";
 import type { Database } from "./db/client.js";
 import { DomainError } from "./errors.js";
@@ -54,9 +61,20 @@ export function createApp({ db, config }: AppDependencies): Express {
   const orderRepo = createOrderRepository(db);
   const orderService = createOrderService(orderRepo, cartRepo, config);
 
+  const chatRepo = createChatRepository(db);
+  const llmClient = createLlmClientFromConfig(config);
+  const agentService = llmClient ? createAgentService(chatRepo, llmClient) : null;
+
   // Register MCP, API and health routes before any SPA fallback.
   app.get("/health", (_req: Request, res: Response): void => {
     res.json({ status: "ok" });
+  });
+
+  app.get("/api/meta", (_req: Request, res: Response): void => {
+    res.json({
+      eval_mode: config.EVAL_MODE,
+      llm_configured: agentService !== null,
+    });
   });
 
   app.use(
@@ -86,6 +104,24 @@ export function createApp({ db, config }: AppDependencies): Express {
   app.use("/api/restaurants", createCatalogRouter(catalogService, authMiddleware));
   app.use("/api/cart", createCartRouter(cartService, authMiddleware));
   app.use("/api/orders", createOrderRouter(orderService, authMiddleware));
+  app.use(
+    "/api/chat",
+    createAgentRouter(agentService, authMiddleware, {
+      allowAblationFlag: config.NODE_ENV !== "production",
+      resolveBaseUrl: () => `http://127.0.0.1:${config.PORT}`,
+    }),
+  );
+
+  // Serve built React SPA (web/dist) on the same origin in production.
+  const thisDir = path.dirname(fileURLToPath(import.meta.url));
+  const webDistDir = path.resolve(thisDir, "../../web/dist");
+  const indexHtmlPath = path.join(webDistDir, "index.html");
+  if (fs.existsSync(indexHtmlPath)) {
+    app.use(express.static(webDistDir));
+    app.get(/^(?!\/(?:api|mcp|health)(?:\/|$)).*/, (_req: Request, res: Response): void => {
+      res.sendFile(indexHtmlPath);
+    });
+  }
 
   app.use((_req: Request, res: Response): void => {
     res.status(404).json({ code: "NOT_FOUND", message: "Route not found." });

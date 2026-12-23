@@ -31,7 +31,7 @@ function main(): void {
   const cleanupTimer = setInterval(runCleanup, CLEANUP_INTERVAL_MS);
   cleanupTimer.unref();
 
-  const server = app.listen(config.PORT, () => {
+  const server = app.listen(config.PORT, "0.0.0.0", () => {
     console.log(
       `Twiggy Genie server listening on http://localhost:${config.PORT} (${config.NODE_ENV})`,
     );

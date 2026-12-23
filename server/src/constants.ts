@@ -109,14 +109,6 @@ export const ALLERGEN_ALIAS_MAP: ReadonlyMap<string, readonly KnownAllergen[]> =
     ["soya_bean", ["soy"]],
   ]);
 
-export const LLM_PROVIDERS = [
-  "gemini",
-  "openai",
-  "groq",
-  "openrouter",
-] as const;
-export type LlmProvider = (typeof LLM_PROVIDERS)[number];
-
 export const ORDER_STATUSES = [
   "PLACED",
   "ACCEPTED",
