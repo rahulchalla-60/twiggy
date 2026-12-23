@@ -1,0 +1,37 @@
+# Dependencies
+node_modules/
+
+# Build outputs
+dist/
+server/dist/
+web/dist/
+*.tsbuildinfo
+
+# Environment files
+.env
+.env.local
+.env.*.local
+
+# Logs
+*.log
+npm-debug.log*
+
+# Editor / OS
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+
+# Local postgres data
+pgdata/
+
+# Temporary eval outputs (keep curated baseline/final if desired)
+evals/results/*.tmp.json
+
+# Private working notes and handoff history
+/CHAT_TRANSCRIPT.md
+/HANDOFF_CONTEXT.md
+/TRANSFER_SETUP.md
+/LEARNING_LOG.md
+/.env.*
+!/.env.example
