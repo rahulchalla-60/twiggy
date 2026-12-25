@@ -173,6 +173,7 @@ export const SearchRestaurantsBaseSchema = z.object({
   max_eta_minutes: z.number().int().positive().max(600).optional(),
   min_spice: z.number().int().min(0).max(5).optional(),
   max_spice: z.number().int().min(0).max(5).optional(),
+  dishes_per_restaurant: z.number().int().min(1).max(25).optional(),
   open_only: z.boolean().optional().default(true),
   safe_only: z.boolean().optional().default(true),
   all_cities: z.boolean().optional().default(false),
@@ -197,6 +198,7 @@ export type SearchRestaurantsInput = z.infer<
 export const GetMenuInputSchema = z.object({
   restaurant_id: z.string().trim().min(1).max(20),
   max_spice: z.number().int().min(0).max(5).optional(),
+  dishes_per_restaurant: z.number().int().min(1).max(25).optional(),
   safe_only: z.boolean().optional().default(false),
 });
 

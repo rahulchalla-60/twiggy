@@ -101,6 +101,95 @@ describe("Commerce API + Stateless MCP end-to-end", () => {
     await dbHandle.close();
   });
 
+  it("keeps scaled heat and fresh meat choices across catalog pages", async () => {
+    const account = await issueToken({ city: "Hyderabad", diet: "nonveg", budget: 1000 });
+    const [row] = await dbHandle.db.select({ email: users.email }).from(users)
+      .where(eq(users.id, account.user_id));
+    const user = await createAuthRepository(dbHandle.db).findUserByEmail(row!.email);
+    if (!user) throw new Error("Missing test profile");
+    const sessionId = randomUUID();
+    const pages: [string, string, string, number, number, number, string, number][][] = [];
+    let query = "biriyani";
+    const menus: typeof pages = [];
+    const model: LlmClient = {
+      model: "scripted", inputCostPer1M: 0, outputCostPer1M: 0,
+      async complete(messages, _tools, options) {
+        const base = { model: "scripted", latencyMs: 0,
+          usage: { promptTokens: 0, completionTokens: 0, totalTokens: 0 } };
+        if (!options?.json) return { ...base, content: null, toolCalls: [{
+          id: randomUUID(), type: "function", function: {
+            name: "search_restaurants", arguments: JSON.stringify({ query }),
+          },
+        }] };
+        const { menu } = JSON.parse(String(messages.at(-1)?.content)) as { menu: typeof pages[number] };
+        menus.push(menu);
+        const meat = menu.filter(d => d[6] === "nonveg");
+        pages.push(meat);
+        return { ...base, toolCalls: [], content: JSON.stringify({ ids: meat.map(d => d[0]), reply: "Choices" }) };
+      },
+    };
+    for (const message of ["I want some biriyani with spice 7 out of 10", "Show more", "some more"]) {
+      const agent = createAgentService(createChatRepository(dbHandle.db), model);
+      const result = await agent.runTurn({ baseUrl, bearerToken: account.token, sessionId, user, message });
+      expect(result.telemetry.tool_calls).toMatchObject([{ tool: "search_restaurants", is_error: false,
+        args: { query: "biryani", min_spice: 3, max_spice: 4, max_price: 1000 } }]);
+      expect(result.reply).toContain("Choices");
+    }
+    expect(pages.map(page => page.length)).toEqual([2, 2, 2]);
+    expect(new Set(pages.flat().map(d => d[0])).size).toBe(6);
+    expect(pages.flat().every(d => d[7] >= 3 && d[7] <= 4)).toBe(true);
+    expect(new Set(pages[0]?.map(d => d[2])).size).toBe(2);
+
+    const agent = createAgentService(createChatRepository(dbHandle.db), model);
+    const options = { baseUrl, bearerToken: account.token, sessionId: randomUUID(), user };
+    await agent.runTurn({ ...options, message: "I want some biriyani" });
+    const previous = new Set(pages.at(-1)?.map(d => d[2]));
+    await agent.runTurn({ ...options, message: "From another restaurant" });
+    expect(pages.at(-1)?.length).toBeGreaterThan(0);
+    expect(pages.at(-1)?.every(d => !previous.has(d[2]))).toBe(true);
+    const cheapest = Math.min(...pages.slice(-2).flat().map(d => d[3]));
+    const cheaper = await agent.runTurn({ ...options, message: "Something cheaper" });
+    expect(cheaper.telemetry.tool_calls[0]?.args.max_price).toBe(cheapest - 1);
+
+    const beforeEmptySearch = menus.length;
+    query = "sweet";
+    for (const message of ["I want to taste some sweet", "Show more"]) {
+      const result = await agent.runTurn({ ...options, message });
+      expect(result.telemetry.tool_calls).toMatchObject([{ tool: "search_restaurants",
+        args: { cuisine: "Desserts", min_spice: 0, max_price: 1000 }, is_error: false }]);
+      expect(menus).toHaveLength(beforeEmptySearch);
+      expect(result.reply).toContain("No matches");
+      for (const city of ["Delhi", "Pune", "Bengaluru"]) expect(result.reply).toContain(city);
+    }
+
+    const remote = await agent.runTurn({ ...options, message: "ok" });
+    expect(remote.telemetry.tool_calls).toMatchObject([{ tool: "search_restaurants", args: { all_cities: true } }]);
+    expect(remote.reply).toContain("outside your city");
+    expect(menus.at(-1)?.length).toBeGreaterThan(0);
+    const again = await agent.runTurn({ ...options, message: "ok" });
+    expect(again.telemetry.tool_calls).toHaveLength(0);
+
+    query = "shawarma";
+    const missing = await agent.runTurn({ ...options, message: "are there any shawarma ?" });
+    expect(missing.reply).toContain("No matches for shawarma");
+    const alternatives = await agent.runTurn({ ...options, message: "ok" });
+    expect(alternatives.telemetry.tool_calls).toMatchObject([{ tool: "search_restaurants", args: { all_cities: false } }]);
+    expect(alternatives.telemetry.tool_calls[0]?.args.query).toBeUndefined();
+    expect(alternatives.telemetry.tool_calls[0]?.args.cuisine).toBeUndefined();
+
+    const events: string[] = [];
+    model.complete = async (_messages, _tools, settings) => {
+      settings?.onText?.("unverified fragment");
+      return { content: "No\u200b\u00a0<analysis>private draft</analysis>", toolCalls: [],
+        usage: { promptTokens: 0, completionTokens: 0, totalTokens: 0 }, model: "scripted", latencyMs: 0 };
+    };
+    const buffered = await agent.runTurn({ ...options, message: "Hello",
+      onEvent(event) { events.push(JSON.stringify(event)); } });
+    const history = await agent.getHistory(user.id, options.sessionId);
+    expect(buffered.reply).toContain("verify");
+    expect(events.join("")).not.toMatch(/unverified fragment|private draft/);
+    expect(history.at(-1)?.content).toBe(buffered.reply);
+  });
   it("restores consent from history after a quantity edit and blocks a premature model call", async () => {
     const account = await issueToken({ city: "Bengaluru", diet: "veg", allergens: [] });
     const [row] = await dbHandle.db.select({ email: users.email }).from(users)
@@ -137,11 +226,14 @@ describe("Commerce API + Stateless MCP end-to-end", () => {
         },
       });
     }
-    await turn("One portion", [["add_to_cart", { dish_id: "D0001", quantity: 1 }], ["preview_order", {}]]);
+    // The agent previews successful adds automatically. Only script model calls.
+    await turn("One portion", [["add_to_cart", { dish_id: "D0001", quantity: 1 }]]);
+    expect(queue).toHaveLength(0);
     expect(total).toBe(343);
     const original = previewId;
     await turn("Make it two", [["view_cart", {}],
-      ["add_to_cart", { dish_id: "D0001", quantity: 2, mode: "set" }], ["preview_order", {}]]);
+      ["add_to_cart", { dish_id: "D0001", quantity: 2, mode: "set" }]]);
+    expect(queue).toHaveLength(0);
     expect(total).toBe(686);
     expect(previewId).not.toBe(original);
     const paused = await turn("Wait, how much?", [["place_order", { confirmation_id: previewId }]]);
@@ -172,7 +264,7 @@ describe("Commerce API + Stateless MCP end-to-end", () => {
 
     try {
       const tools = await client.listTools();
-      expect(tools.tools.map((t) => t.name).sort()).toEqual([
+      expect(tools.tools.map((t: { name: any; }) => t.name).sort()).toEqual([
         "add_to_cart",
         "cancel_order",
         "get_menu",

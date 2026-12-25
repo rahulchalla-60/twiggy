@@ -1,0 +1,11 @@
+{
+  "extends": "../evals/tsconfig.json",
+  "compilerOptions": {
+    "paths": {
+      "@modelcontextprotocol/sdk/*": ["../server/node_modules/@modelcontextprotocol/sdk/dist/esm/*"],
+      "drizzle-orm": ["../server/node_modules/drizzle-orm/index.d.ts"],
+      "vitest": ["../server/node_modules/vitest/dist/index.d.ts"]
+    }
+  },
+  "include": ["./**/*.ts"]
+}

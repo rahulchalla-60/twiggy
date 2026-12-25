@@ -340,7 +340,7 @@ export function createCatalogService(repo: CatalogRepository): CatalogService {
           });
 
           const matchedDishes = visibleDishes
-            .slice(0, MAX_MATCHED_DISHES)
+            .slice(0, input.dishes_per_restaurant ?? MAX_MATCHED_DISHES)
             .map((d) => d.result);
 
           const bestDishScore =
@@ -391,16 +391,23 @@ export function createCatalogService(repo: CatalogRepository): CatalogService {
           : rest.city.toLowerCase() === targetCity.toLowerCase(),
       );
 
-      // When a named query returns zero local matches (e.g. "Spice House 7" for a Bengaluru user),
-      // surface cross-city matches explicitly so the agent can clarify instead of guessing or failing blind.
-      const crossCitySuggestions =
-        entries.length === 0 && !input.all_cities && input.query !== undefined
-          ? evaluateCityScope(
-              (rest) => rest.city.toLowerCase() !== targetCity.toLowerCase(),
-            )
-              .slice(0, 5)
-              .map((e) => e.result)
-          : [];
+      // Keep a representative from each matching city before filling remaining slots.
+      const crossCitySuggestions: SearchRestaurantResult[] = [];
+      if (!entries.length && !input.all_cities && (input.query || input.cuisine)) {
+        const cities = new Set<string>();
+        const remaining: SearchRestaurantResult[] = [];
+        for (const { result } of evaluateCityScope(
+          rest => rest.city.toLowerCase() !== targetCity.toLowerCase(),
+        )) {
+          if (cities.has(result.city)) remaining.push(result);
+          else {
+            cities.add(result.city);
+            crossCitySuggestions.push(result);
+          }
+          if (crossCitySuggestions.length === 5) break;
+        }
+        crossCitySuggestions.push(...remaining.slice(0, 5 - crossCitySuggestions.length));
+      }
 
       const limited = entries.slice(0, input.limit).map((e) => e.result);
       return {

@@ -100,7 +100,7 @@ describe("POST /api/eval/token & auth isolation", () => {
           user_id: string;
           unverified_allergens: string[];
         };
-        expect(j2.user_id).not.toBe(j1.user_id);
+        expect(j2.user_id === j1.user_id).toBe(false);
         expect(j2.unverified_allergens).toEqual(["sesame"]);
         createdUserIds.push(j2.user_id);
 

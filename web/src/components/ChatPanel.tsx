@@ -6,8 +6,8 @@ import { ToolCallTrace } from "./ToolCallTrace";
 
 const STARTER_CHIPS = [
   { label: "Local favourites", hint: "See three picks near you", prompt: "Suggest me some" },
-  { label: "Spicy & quick", hint: "Under ₹300 · within 30 min", prompt: "Order something spicy and vegetarian under 300 within 30 minutes" },
-  { label: "Something sweet", hint: "Dessert under ₹150", prompt: "Order a dessert under 150" },
+  { label: "Spicy & quick", hint: "Under ₹300 · within 30 min", prompt: "Suggest something spicy and vegetarian under 300 within 30 minutes" },
+  { label: "Something sweet", hint: "Dessert under ₹150", prompt: "Suggest desserts under 150" },
 ];
 
 interface Pick {
