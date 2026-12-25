@@ -100,13 +100,12 @@ npx @modelcontextprotocol/inspector
 ## Local Setup & Commands
 
 ```bash
-# 1. Start PostgreSQL 16
-docker compose up -d --wait
+# 1. Create .env only if missing
+test -f .env || cp .env.example .env
 
-# 2. Configure env (copy .env.example -> .env and set LLM_* vars + EVAL_MODE=true)
-cp .env.example .env
+# 2. Set DATABASE_URL to the pooled Neon URL in .env and configure LLM_* and EVAL_MODE=true
 
-# 3. Install, migrate, and seed (idempotent — safe to run twice)
+# 3. For an empty database, install dependencies, migrate and seed once
 cd server && npm install
 npm run db:migrate
 npm run db:seed
@@ -119,6 +118,8 @@ cd ../server && npm run build && npm start
 ```
 
 ### Production Docker Image
+From the repository root, run docker compose up -d --build --wait to start the app using the configured external database. For a manual build, use the commands below.
+
 ```bash
 docker build -t twiggy-genie .
 docker run -p 3000:3000 --env-file .env twiggy-genie
