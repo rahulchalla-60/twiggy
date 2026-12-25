@@ -1,4 +1,6 @@
-import { OrderOutput, PreviewOutput } from "../mcp/output-schemas.js";
+import { z } from "zod";
+import { randomUUID } from "node:crypto";
+import { OrderOutput, PreviewOutput, SearchOutput } from "../mcp/output-schemas.js";
 import type { AuthUser } from "../modules/auth/auth.repo.js";
 import type { ChatMessageRow, ChatRepository } from "./chat.repo.js";
 import {
@@ -74,6 +76,62 @@ export interface AgentTurnResult {
   telemetry: AgentTelemetry;
 }
 
+const broadSuggestion = /^(?:(?:ok(?:ay)?|yes|please|sure)[, ]+)*(?:(?:can you )?(?:suggest|recommend)(?: me)?(?: some| a few)?(?: food| dishes| options| alternatives| something)?|show me (?:some )?options|any suggestions)[.!? ]*$/i;
+
+// Preserve the most recent food request across short replies and retries.
+function suggestionFilters(rows: readonly ChatMessageRow[], user: AuthUser): Record<string, unknown> {
+  const previous = [...rows].reverse().find((row) => row.role === "user" &&
+    !broadSuggestion.test(row.content.trim()) && !/^retry$/i.test(row.content.trim()));
+  const text = previous?.content ?? "";
+  const cap = Number(text.match(/(?:under|below|within|max)\s*₹?\s*(\d+)(?!\d|\s*min)/i)?.[1]);
+  const minutes = Number(text.match(/(\d+)\s*min/i)?.[1]);
+  const budget = Math.min(cap || Infinity, user.budget ?? Infinity);
+  return {
+    open_only: true, safe_only: true, min_spice: /\bspicy\b/i.test(text) && !/less spicy|not spicy/i.test(text) ? 4 : 0,
+    limit: 20,
+    ...(/\b(veg|vegetarian|eggless|no eggs?|without eggs?)\b/i.test(text) && !/non[- ]veg/i.test(text) ? { veg_only: true } : {}),
+    ...(/\bjain\b/i.test(text) ? { jain_only: true } : {}),
+    ...(Number.isFinite(budget) ? { max_price: budget } : {}),
+    ...(minutes ? { max_eta_minutes: minutes } : {}),
+  };
+}
+
+function suggestionReply(data: unknown, rows: readonly ChatMessageRow[]): { reply: string; evidence: Record<string, unknown> } {
+  const result = SearchOutput.parse(data);
+  const requests = rows.filter((row) => row.role === "user").map((row) => row.content.toLowerCase());
+  const choices = result.restaurants.flatMap((r) =>
+    r.matched_dishes.filter((d) => r.is_open && !r.cross_city && d.safe_for_user &&
+      !d.allergens.some((a) => requests.some((text) => text.includes(a.replaceAll("_", " ")))))
+      .map((d) => ({ dish: d, restaurant: r.name, restaurant_id: r.id })),
+  ).sort((a, b) => b.dish.rating - a.dish.rating || a.dish.eta_minutes - b.dish.eta_minutes);
+  const names = new Set<string>();
+  const picks = choices.filter(({ dish }) => {
+    const name = dish.name.replace(/\s*\((Regular|Large|Special|Combo)\)$/i, "");
+    if (names.has(name)) return false;
+    names.add(name);
+    return true;
+  }).slice(0, 3);
+  const lines = picks.map(({ dish, restaurant }, i) =>
+    `${i + 1}. **${dish.name}** at ${restaurant} · ₹${dish.price} · ${dish.eta_minutes} min`);
+  const reply = [
+    picks.length ? "Here are some local options:" : "I couldn't find a matching local dish in these results.",
+    ...lines, result.unverified_warning,
+    picks.length ? "Which one would you like? You can reply with its number." : "What other kind of food would you like?",
+  ].filter(Boolean).join("\n\n");
+  return { reply, evidence: { suggestions: picks, unverified_warning: result.unverified_warning } };
+}
+// A number only selects from the immediately preceding displayed list.
+function selectedDish(rows: readonly ChatMessageRow[], message: string): string | undefined {
+  const index = /^(?:option\s*|#)?([1-3])$/i.exec(message.trim())?.[1];
+  if (!index || rows.at(-2)?.role !== "assistant") return undefined;
+  const prior = rows.at(-3);
+  if (prior?.role !== "tool") return undefined;
+  const list = z.array(z.object({
+    toolName: z.literal("search_restaurants"), isError: z.literal(false),
+    result: z.object({ suggestions: z.array(z.object({ dish: z.object({ id: z.string() }) })) }),
+  })).length(1).safeParse(prior.toolResults);
+  return list.success ? list.data[0]?.result.suggestions[Number(index) - 1]?.dish.id : undefined;
+}
 function toGateMessages(rows: readonly ChatMessageRow[]): GateMessage[] {
   return rows.map((row) => ({
     role: row.role as GateMessage["role"],
@@ -204,6 +262,8 @@ export function createAgentService(
       let usedModel = llmClient.model;
       let steps = 0;
       let finalReply = "";
+      let searches = 0;
+      let selection: string | undefined;
 
       for (let step = 0; step < MAX_AGENT_STEPS; step++) {
         steps += 1;
@@ -219,7 +279,17 @@ export function createAgentService(
           : allTools.filter((t) => t.function.name !== "place_order");
 
         const messages = rowsToLlmMessages(rows, systemPrompt);
-        const llmRes = await llmClient.complete(messages, visibleTools);
+        const browsing = broadSuggestion.test(options.message.trim());
+        if (step === 0) selection = selectedDish(rows, options.message);
+        const action = browsing ? { name: "search_restaurants", arguments: JSON.stringify(suggestionFilters(rows, options.user)) }
+          : selection && step === 0 ? { name: "add_to_cart", arguments: JSON.stringify({ dish_id: selection, quantity: 1 }) }
+          : selection && step === 1 ? { name: "preview_order", arguments: "{}" }
+          : undefined;
+        const llmRes = action ? {
+          model: "catalog", content: null,
+          usage: { promptTokens: 0, completionTokens: 0, totalTokens: 0 },
+          toolCalls: [{ id: randomUUID(), type: "function" as const, function: action }],
+        } : await llmClient.complete(messages, visibleTools);
         usedModel = llmRes.model;
         totalUsage.promptTokens += llmRes.usage.promptTokens;
         totalUsage.completionTokens += llmRes.usage.completionTokens;
@@ -389,6 +459,19 @@ export function createAgentService(
             }
           }
 
+          if (selection && outcome.isError) {
+            finalReply = typeof outcome.data.message === "string" ? outcome.data.message : "Please check your cart and try again.";
+          }
+          if (toolName === "search_restaurants") {
+            searches += 1;
+            if (browsing && !outcome.isError) {
+              const suggestions = suggestionReply(outcome.data, rows);
+              finalReply = suggestions.reply;
+              resultForModel = suggestions.evidence;
+            } else if (browsing) {
+              finalReply = "I couldn't load local options. Please try again.";
+            }
+          }
           const errorCode =
             outcome.isError && typeof outcome.data.code === "string"
               ? outcome.data.code
@@ -452,7 +535,12 @@ export function createAgentService(
           toolResults: outcomesToPersist,
         });
 
-        const checkout = checkoutReply(outcomesToPersist.at(-1));
+        const last = outcomesToPersist.at(-1);
+        if (!finalReply && searches >= 2 && last?.toolName === "search_restaurants" &&
+            !last.isError && SearchOutput.parse(last.result).restaurants.length === 0) {
+          finalReply = "I couldn't find a local match for that request. Would you like me to suggest some alternatives?";
+        }
+        const checkout = finalReply || checkoutReply(last);
         if (checkout) {
           finalReply = checkout;
           await chatRepo.appendMessage(options.user.id, options.sessionId, {
