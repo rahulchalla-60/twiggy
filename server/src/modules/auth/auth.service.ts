@@ -33,6 +33,7 @@ export interface EvalTokenResult {
 }
 
 export interface AuthService {
+  updateProfile(userId: string, fields: Omit<SignupParams, "email" | "password">): Promise<AuthUser>;
   signup(params: SignupParams): Promise<AuthTokenResult>;
   login(email: string, password: string): Promise<AuthTokenResult>;
   createEvalToken(input: EvalTokenInput): Promise<EvalTokenResult>;
@@ -80,6 +81,14 @@ export function createAuthService(
   }
 
   return {
+    async updateProfile(userId, fields): Promise<AuthUser> {
+      const { lat, lng } = await requireCentroid(fields.city);
+      return repo.updateProfile(userId, {
+        address: fields.address, city: fields.city, lat, lng,
+        diet: fields.diet, allergens: fields.allergens, budget: fields.budget ?? null,
+      });
+    },
+
     async signup(params: SignupParams): Promise<AuthTokenResult> {
       const existing = await repo.findUserByEmail(params.email);
       if (existing) {

@@ -39,6 +39,9 @@ const EnvSchema = z
     // Provider-agnostic OpenAI-compatible LLM config (swap providers via env only).
     LLM_BASE_URL: z.preprocess(emptyToUndefined, z.string().url().optional()),
     LLM_API_KEY: optionalString,
+    LLM_API_KEY_2: optionalString,
+    LLM_BASE_URL_2: z.preprocess(emptyToUndefined, z.string().url().optional()),
+    LLM_MODEL_2: optionalString,
     LLM_MODEL: optionalString,
     LLM_INPUT_COST_PER_1M: z.coerce.number().min(0).default(0),
     LLM_OUTPUT_COST_PER_1M: z.coerce.number().min(0).default(0),
@@ -60,7 +63,7 @@ const EnvSchema = z
     }
 
     const anyLlmVar = Boolean(
-      env.LLM_BASE_URL || env.LLM_API_KEY || env.LLM_MODEL,
+      env.LLM_BASE_URL || env.LLM_API_KEY || env.LLM_MODEL || env.LLM_API_KEY_2,
     );
     if (anyLlmVar) {
       if (!env.LLM_BASE_URL) {

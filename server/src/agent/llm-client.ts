@@ -46,7 +46,7 @@ export interface LlmClient {
   complete(
     messages: readonly LlmChatMessage[],
     tools: readonly LlmToolDefinition[],
-    options?: { temperature?: number; timeoutMs?: number },
+    options?: { temperature?: number; timeoutMs?: number; requireTool?: boolean; json?: boolean; onText?: (text: string) => void },
   ): Promise<LlmTurnResponse>;
 }
 
@@ -62,11 +62,63 @@ export function estimateCostUsd(
   return Math.round(cost * 1_000_000) / 1_000_000;
 }
 
+async function readCompletion(response: Response, onText: (text: string) => void, started: number, model: string): Promise<LlmTurnResponse> {
+  if (!response.body) throw new Error("Missing model stream");
+  const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+  const calls = new Map<number, LlmToolCall>();
+  let pending = "";
+  let content = "";
+  let finished = false;
+  let usage = { promptTokens: 0, completionTokens: 0, totalTokens: 0 };
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      pending += value ?? "";
+      const lines = pending.split("\n");
+      pending = done ? "" : lines.pop() ?? "";
+      for (const line of lines) {
+        if (!line.startsWith("data:")) continue;
+        const payload = line.slice(5).trim();
+        if (!payload) continue;
+        if (payload === "[DONE]") { finished = true; break; }
+        const part = JSON.parse(payload) as {
+          error?: unknown;
+          usage?: { prompt_tokens: number; completion_tokens: number; total_tokens: number };
+          choices?: Array<{ delta?: { content?: string; tool_calls?: Array<{
+            index: number; id?: string; function?: { name?: string; arguments?: string }
+          }> } }>;
+        };
+        if (part.error) throw new Error("Model stream failed");
+        if (part.usage) usage = { promptTokens: part.usage.prompt_tokens, completionTokens: part.usage.completion_tokens, totalTokens: part.usage.total_tokens };
+        const delta = part.choices?.[0]?.delta;
+        if (delta?.content) {
+          content += delta.content;
+          onText(delta.content);
+        }
+        for (const fragment of delta?.tool_calls ?? []) {
+          const call: LlmToolCall = calls.get(fragment.index) ?? { id: "", type: "function", function: { name: "", arguments: "" } };
+          if (fragment.id) call.id = fragment.id;
+          call.function.name += fragment.function?.name ?? "";
+          call.function.arguments += fragment.function?.arguments ?? "";
+          calls.set(fragment.index, call);
+        }
+      }
+      if (finished || done) break;
+    }
+    if (!finished) throw new Error("Incomplete reply. Please retry.");
+    return { model, usage, content, toolCalls: [...calls.values()], latencyMs: Date.now() - started };
+  } finally {
+    await reader.cancel().catch(() => undefined);
+  }
+}
 export function createLlmClientFromConfig(
   config: Pick<
     AppConfig,
     | "LLM_BASE_URL"
     | "LLM_API_KEY"
+    | "LLM_API_KEY_2"
+    | "LLM_BASE_URL_2"
+    | "LLM_MODEL_2"
     | "LLM_MODEL"
     | "LLM_INPUT_COST_PER_1M"
     | "LLM_OUTPUT_COST_PER_1M"
@@ -78,8 +130,17 @@ export function createLlmClientFromConfig(
   }
 
   const baseUrl = config.LLM_BASE_URL.replace(/\/+$/, "");
-  const apiKey = config.LLM_API_KEY;
+  const primaryKey = config.LLM_API_KEY;
   const model = overrideModel ?? config.LLM_MODEL;
+  const endpoints = [{ baseUrl, model, apiKey: primaryKey, availableAt: 0 }];
+  if (config.LLM_API_KEY_2 && config.LLM_API_KEY_2 !== primaryKey) {
+    endpoints.push({
+      baseUrl: (config.LLM_BASE_URL_2 ?? baseUrl).replace(/\/+$/, ""),
+      model: overrideModel ?? config.LLM_MODEL_2 ?? model,
+      apiKey: config.LLM_API_KEY_2, availableAt: 0,
+    });
+  }
+  let cursor = 0;
 
   return {
     model,
@@ -88,7 +149,7 @@ export function createLlmClientFromConfig(
     async complete(
       messages: readonly LlmChatMessage[],
       tools: readonly LlmToolDefinition[],
-      options?: { temperature?: number; timeoutMs?: number },
+      options?: { temperature?: number; timeoutMs?: number; requireTool?: boolean; json?: boolean; onText?: (text: string) => void },
     ): Promise<LlmTurnResponse> {
       const startedAt = Date.now();
       const body: Record<string, unknown> = {
@@ -96,9 +157,14 @@ export function createLlmClientFromConfig(
         messages,
         temperature: options?.temperature ?? 0,
       };
+      if (options?.json) body.response_format = { type: "json_object" };
+      if (options?.onText) {
+        body.stream = true;
+        body.stream_options = { include_usage: true };
+      }
       if (tools.length > 0) {
         body.tools = tools;
-        body.tool_choice = "auto";
+        body.tool_choice = options?.requireTool ? "required" : "auto";
       }
 
       const timeoutMs = options?.timeoutMs ?? 30_000;
@@ -106,6 +172,20 @@ export function createLlmClientFromConfig(
       let lastError: Error | null = null;
 
       for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+        // Pick synchronously before awaiting network I/O so concurrent requests alternate.
+        const index = endpoints[cursor]!.availableAt <= Date.now() ? cursor
+          : endpoints.findIndex((endpoint) => endpoint.availableAt <= Date.now());
+        if (index < 0) {
+          const delay = Math.min(...endpoints.map((endpoint) => endpoint.availableAt)) - Date.now();
+          if (delay > 20000) throw new Error("Model rate limit reached. Please retry in " + Math.ceil(delay / 1000) + " seconds.");
+          await new Promise((resolve) => setTimeout(resolve, Math.max(1, delay)));
+          attempt -= 1;
+          continue;
+        }
+        cursor = (index + 1) % endpoints.length;
+        const endpoint = endpoints[index]!;
+        const { apiKey, baseUrl, model } = endpoint;
+        body.model = model;
         let retryable = true;
         const controller = new AbortController();
         const timer = setTimeout(() => controller.abort(), timeoutMs);
@@ -125,7 +205,7 @@ export function createLlmClientFromConfig(
             // Provider bodies may echo private request data. Use them only for retry timing.
             const msg = `LLM request failed (${model}): HTTP ${res.status}`;
             retryable = res.status === 429 || res.status >= 500;
-            if (attempt < maxAttempts && retryable) {
+            if (retryable) {
               lastError = new Error(msg);
               const retryAfterSec = Number(res.headers.get("retry-after"));
               const bodyRetryMatch = /try again in\s+([\d.]+)\s*s/i.exec(errText);
@@ -138,16 +218,17 @@ export function createLlmClientFromConfig(
                   : Number.isFinite(parsedBodySec) && parsedBodySec > 0
                     ? parsedBodySec
                     : 0;
-              const waitMs =
-                hintSec > 0
-                  ? Math.min(20_000, Math.ceil(hintSec * 1000) + 400)
-                  : 1500 * attempt;
-              await new Promise((r) => setTimeout(r, waitMs));
-              continue;
+              const waitMs = hintSec > 0 ? Math.ceil(hintSec * 1000) + 400 : 1500 * attempt;
+              endpoint.availableAt = Date.now() + waitMs;
+              if (attempt < maxAttempts) continue;
             }
             throw new Error(msg);
           }
 
+          if (options?.onText && res.headers.get("content-type")?.includes("text/event-stream")) {
+            retryable = false;
+            return await readCompletion(res, options.onText, startedAt, model);
+          }
           const json = (await res.json()) as {
             model?: string;
             choices?: Array<{

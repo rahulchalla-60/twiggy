@@ -1,3 +1,4 @@
+import { SignupInputSchema } from "./schemas.js";
 import express, {
   type Express,
   type NextFunction,
@@ -86,6 +87,19 @@ export function createApp({ db, config }: AppDependencies): Express {
   );
 
   app.use("/api/auth", createAuthRouter(authService));
+  const profileInput = SignupInputSchema.omit({ email: true, password: true });
+  app.put("/api/profile", authMiddleware, async (req: AuthenticatedRequest, res: Response): Promise<void> => {
+    const parsed = profileInput.safeParse(req.body);
+    if (!parsed.success || !["diet", "allergens", "budget"].every((key) => Object.hasOwn(req.body, key))) {
+      res.status(400).json({
+        code: "VALIDATION_ERROR",
+        message: parsed.success ? "Please include all profile fields." : parsed.error.issues[0]?.message,
+      });
+      return;
+    }
+    const user = await authService.updateProfile(requireAuthUser(req).id, parsed.data);
+    res.json({ user, unverified_allergens: findUnverifiedAllergens(user.allergens) });
+  });
   app.get(
     "/api/profile",
     authMiddleware,

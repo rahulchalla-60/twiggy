@@ -59,6 +59,7 @@ export function App() {
   const [sessionId, setSessionId] = useState<string | undefined>(undefined);
   const [turns, setTurns] = useState<ChatTurn[]>([]);
   const [streaming, setStreaming] = useState(false);
+  const [draft, setDraft] = useState("");
   const [liveTools, setLiveTools] = useState<ToolTraceEntry[]>([]);
 
   const [cart, setCart] = useState<CartView | null>(null);
@@ -144,6 +145,7 @@ export function App() {
       ...prev,
       { id: makeId(), role: "user", content: message },
     ]);
+    setDraft("");
     setStreaming(true);
     setLiveTools([]);
 
@@ -164,7 +166,11 @@ export function App() {
         },
         onEvent: ({ event, data }) => {
           if (controller.signal.aborted) return;
-          if (event === "tool_start") {
+          if (event === "delta") {
+            const chunk = String(data.text ?? "");
+            setDraft((previous) => previous + chunk);
+          } else if (event === "tool_start") {
+            setDraft("");
             collectedTools.push({
               tool: String(data.tool ?? "tool"),
               args: (data.args as Record<string, unknown>) ?? {},
@@ -305,6 +311,23 @@ export function App() {
       <ProfileBar
         user={user}
         unverifiedAllergens={unverifiedAllergens}
+        busy={streaming || cartBusy}
+        onSave={async (fields) => {
+          const response = await fetch("/api/profile", {
+            method: "PUT",
+            headers: { Authorization: "Bearer " + token, "Content-Type": "application/json" },
+            body: JSON.stringify(fields),
+          });
+          const data = await response.json() as { user: UserProfile; unverified_allergens: string[]; message?: string };
+          if (!response.ok) throw new Error(data.message ?? "Could not save profile.");
+          accountVersion.current += 1;
+          resetConversation();
+          setUser(data.user);
+          setUnverifiedAllergens(data.unverified_allergens);
+          setCart(null);
+          setCartError(null);
+          void refreshSideState(token).catch(() => setCartError("Profile saved. Reload to refresh the cart."));
+        }}
         onNewChat={resetConversation}
         onLogout={handleLogout}
       />
@@ -319,6 +342,10 @@ export function App() {
           turns={turns}
           streaming={streaming}
           liveTools={liveTools}
+          draft={draft}
+          orders={orders}
+          city={user.city}
+          cartBusy={cartBusy}
           llmConfigured={meta?.llm_configured ?? false}
           onSend={(msg) => void handleSendMessage(msg)}
         />

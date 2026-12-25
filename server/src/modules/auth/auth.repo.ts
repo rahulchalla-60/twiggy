@@ -1,7 +1,7 @@
-import { and, eq, gt, sql } from "drizzle-orm";
+import { and, eq, gt, inArray, sql } from "drizzle-orm";
 import type { City, Diet } from "../../constants.js";
 import type { Database } from "../../db/client.js";
-import { authTokens, restaurants, users } from "../../db/schema.js";
+import { authTokens, orderConfirmations, restaurants, users } from "../../db/schema.js";
 
 export interface AuthUser {
   id: string;
@@ -27,7 +27,10 @@ export interface CreateUserParams {
   budget: number | null;
 }
 
+type ProfileFields = Omit<AuthUser, "email" | "id">;
+
 export interface AuthRepository {
+  updateProfile(userId: string, fields: ProfileFields): Promise<AuthUser>;
   getCityCentroid(city: City): Promise<{ lat: number; lng: number } | null>;
   findUserByEmail(
     email: string,
@@ -65,6 +68,18 @@ function toAuthUser(row: typeof users.$inferSelect): AuthUser {
 
 export function createAuthRepository(db: Database): AuthRepository {
   return {
+    async updateProfile(userId, fields): Promise<AuthUser> {
+      return db.transaction(async (tx) => {
+        await tx.update(orderConfirmations).set({ status: "superseded" }).where(and(
+          eq(orderConfirmations.userId, userId),
+          inArray(orderConfirmations.status, ["ready", "awaiting_high_value_confirm"]),
+        ));
+        const [row] = await tx.update(users).set(fields).where(eq(users.id, userId)).returning();
+        if (!row) throw new Error("Profile unavailable");
+        return toAuthUser(row);
+      });
+    },
+
     async getCityCentroid(
       city: City,
     ): Promise<{ lat: number; lng: number } | null> {
