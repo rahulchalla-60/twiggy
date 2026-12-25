@@ -1,0 +1,12 @@
+node_modules
+server/node_modules
+web/node_modules
+server/dist
+web/dist
+.env
+.env.*
+!.env.example
+.git
+pgdata
+*.log
+evals/results/*.tmp.json

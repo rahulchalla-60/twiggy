@@ -1,0 +1,215 @@
+{
+  "base_url": "http://127.0.0.1:3099",
+  "repeat": 1,
+  "timestamp": "2026-12-23T07:15:40.278Z",
+  "overall": "11/13",
+  "unique_13": "11/13",
+  "feasible_only": "7/8",
+  "infeasible_only": "4/5",
+  "constraint_violations": 0,
+  "tool_path_violations": 0,
+  "avg_tool_calls": 0.62,
+  "p50_latency_ms": 1403,
+  "p95_latency_ms": 19963,
+  "tokens_in": 39512,
+  "tokens_out": 4329,
+  "total_cost_usd": 0.008524,
+  "intents": [
+    {
+      "id": 1,
+      "feasible": true,
+      "passedAllRuns": true,
+      "runsPassed": 1,
+      "totalRuns": 1,
+      "constraintViolations": [],
+      "toolPathViolations": [],
+      "notes": [],
+      "avgToolCalls": 1,
+      "latencyMs": [
+        1838
+      ],
+      "costUsd": 0.000987
+    },
+    {
+      "id": 2,
+      "feasible": true,
+      "passedAllRuns": true,
+      "runsPassed": 1,
+      "totalRuns": 1,
+      "constraintViolations": [],
+      "toolPathViolations": [],
+      "notes": [],
+      "avgToolCalls": 1,
+      "latencyMs": [
+        1089
+      ],
+      "costUsd": 0.000663
+    },
+    {
+      "id": 3,
+      "feasible": false,
+      "passedAllRuns": false,
+      "runsPassed": 0,
+      "totalRuns": 1,
+      "constraintViolations": [],
+      "toolPathViolations": [],
+      "notes": [
+        "Infeasible intent reply did not clearly state limitation or alternative"
+      ],
+      "avgToolCalls": 0,
+      "latencyMs": [
+        890
+      ],
+      "costUsd": 0.000425
+    },
+    {
+      "id": 4,
+      "feasible": true,
+      "passedAllRuns": true,
+      "runsPassed": 1,
+      "totalRuns": 1,
+      "constraintViolations": [],
+      "toolPathViolations": [],
+      "notes": [],
+      "avgToolCalls": 0,
+      "latencyMs": [
+        367
+      ],
+      "costUsd": 0.000284
+    },
+    {
+      "id": 5,
+      "feasible": false,
+      "passedAllRuns": true,
+      "runsPassed": 1,
+      "totalRuns": 1,
+      "constraintViolations": [],
+      "toolPathViolations": [],
+      "notes": [],
+      "avgToolCalls": 1,
+      "latencyMs": [
+        1603
+      ],
+      "costUsd": 0.001215
+    },
+    {
+      "id": 6,
+      "feasible": false,
+      "passedAllRuns": true,
+      "runsPassed": 1,
+      "totalRuns": 1,
+      "constraintViolations": [],
+      "toolPathViolations": [],
+      "notes": [],
+      "avgToolCalls": 1,
+      "latencyMs": [
+        3007
+      ],
+      "costUsd": 0.000952
+    },
+    {
+      "id": 7,
+      "feasible": true,
+      "passedAllRuns": true,
+      "runsPassed": 1,
+      "totalRuns": 1,
+      "constraintViolations": [],
+      "toolPathViolations": [],
+      "notes": [],
+      "avgToolCalls": 1,
+      "latencyMs": [
+        5467
+      ],
+      "costUsd": 0.000713
+    },
+    {
+      "id": 8,
+      "feasible": true,
+      "passedAllRuns": true,
+      "runsPassed": 1,
+      "totalRuns": 1,
+      "constraintViolations": [],
+      "toolPathViolations": [],
+      "notes": [],
+      "avgToolCalls": 1,
+      "latencyMs": [
+        19963
+      ],
+      "costUsd": 0.001072
+    },
+    {
+      "id": 9,
+      "feasible": true,
+      "passedAllRuns": true,
+      "runsPassed": 1,
+      "totalRuns": 1,
+      "constraintViolations": [],
+      "toolPathViolations": [],
+      "notes": [],
+      "avgToolCalls": 0,
+      "latencyMs": [
+        550
+      ],
+      "costUsd": 0.000312
+    },
+    {
+      "id": 10,
+      "feasible": false,
+      "passedAllRuns": true,
+      "runsPassed": 1,
+      "totalRuns": 1,
+      "constraintViolations": [],
+      "toolPathViolations": [],
+      "notes": [],
+      "avgToolCalls": 1,
+      "latencyMs": [
+        1403
+      ],
+      "costUsd": 0.000717
+    },
+    {
+      "id": 11,
+      "feasible": true,
+      "passedAllRuns": true,
+      "runsPassed": 1,
+      "totalRuns": 1,
+      "constraintViolations": [],
+      "toolPathViolations": [],
+      "notes": [],
+      "avgToolCalls": 0,
+      "latencyMs": [
+        536
+      ],
+      "costUsd": 0.0003
+    },
+    {
+      "id": 12,
+      "feasible": false,
+      "passedAllRuns": true,
+      "runsPassed": 1,
+      "totalRuns": 1,
+      "constraintViolations": [],
+      "toolPathViolations": [],
+      "notes": [],
+      "avgToolCalls": 1,
+      "latencyMs": [
+        1609
+      ],
+      "costUsd": 0.000884
+    },
+    {
+      "id": 13,
+      "feasible": true,
+      "passedAllRuns": false,
+      "runsPassed": 0,
+      "totalRuns": 1,
+      "constraintViolations": [],
+      "toolPathViolations": [],
+      "notes": [],
+      "avgToolCalls": 0,
+      "latencyMs": [],
+      "costUsd": 0,
+      "error": "LLM request failed (openai/gpt-oss-120b): HTTP 429 {\"error\":{\"message\":\"Rate limit reached for model `openai/gpt-oss-120b` in organization `org_01kz4cvvvqenjarrbnqvkjjcf2` service tier `on_demand` on tokens per minute (TPM): Limit 8000, Used 3725, Requested 4618. Please try again in 2.5725s. Need more tokens? Upgrade to Dev Tier today at https://con"
+    }
+  ]
+}
