@@ -330,9 +330,11 @@ export function createAgentService(
       const message = options.message.trim().toLowerCase().replace(/biriyani/g, "biryani");
       const clearing = /^(?:please )?(?:delete|clear|empty|reset|remove everything from) (?:my |the )?cart(?: please)?[.!?]*$/.test(message);
       const named = message.match(/^(?:i want to order|order|get me|suggest(?: me)?) (?:a |an )?([a-z ]{3,60}?)(?:\s*[?.!,]+\s*(?:suggest me)?)?$/)?.[1]?.trim();
-      const simple = !broadSuggestion.test(message) && named && !/\b(from|and|without|under|with|no|two|some|something|less|more|allergic|spicy|for|please|instead|my)\b/.test(named) ? named : undefined;
+      // A diet and meal category describe filters, not a literal dish name.
+      const meal = message.match(/^(?:please\s+)?(?:(?:get me|order|i want to order)\s+)?(?:a\s+)?(light\s+)?(jain|veg|vegetarian)\s+(?:food|meal|lunch|dinner|breakfast)(?:,?\s+(gluten[- ]free))?[.!]*$/);
+      const simple = !meal && !broadSuggestion.test(message) && named && !/\b(from|and|without|under|with|no|two|some|something|less|more|allergic|spicy|for|please|instead|my)\b/.test(named) ? named : undefined;
       const actionFor = (name: string, args: Record<string, unknown> = {}) => ({ name, arguments: JSON.stringify(args) });
-      let next = clearing || simple ? actionFor("view_cart") : undefined;
+      let next = clearing || simple || meal ? actionFor("view_cart") : undefined;
       let selection: string | undefined;
       let remainingRemovals = 0;
       let cartItem = "";
@@ -659,6 +661,18 @@ export function createAgentService(
               const match = cart.lines.find(line => line.dish_id === previousMatch);
               if (match) next = actionFor("add_to_cart", { dish_id: match.dish_id, quantity: 1 });
               else finalReply = "Your cart changed. Which dish would you like?";
+            } else if (meal && toolName === "view_cart") {
+              cartItem = cart.restaurant?.id ?? "";
+              const remaining = options.user.budget == null ? undefined : options.user.budget - cart.total;
+              if (remaining !== undefined && remaining <= 0) {
+                finalReply = "Your cart already uses your budget. Would you like to edit it?";
+              } else {
+                next = actionFor("search_restaurants", {
+                  city: options.user.city, open_only: true, safe_only: true, max_price: remaining,
+                  ...(meal[2] === "jain" ? { jain_only: true } : { veg_only: true }),
+                  limit: 20, dishes_per_restaurant: 25,
+                });
+              }
             } else if (simple && toolName === "view_cart") {
               const match = simple.includes(" ") ? cart.lines.find(line => line.dish_name.toLowerCase().includes(simple)) : undefined;
               if (match && !message.startsWith("suggest") && !message.includes("?suggest")) {
@@ -675,7 +689,18 @@ export function createAgentService(
             const query = typeof args.query === "string" ? args.query : "";
             const local = result.restaurants.flatMap(r => r.matched_dishes.filter(d =>
               r.is_open && !r.cross_city && d.safe_for_user).map(d => ({ r, d })));
-            if (simple && !browsing && !message.includes("suggest") && local.length) {
+            if (meal && !browsing) {
+              // Size labels are the only portion signal available for a light meal.
+              const [choice] = local.filter(({ r, d }) =>
+                (!cartItem || cartItem === r.id) &&
+                (!meal[3] || !d.allergens.includes("gluten")) &&
+                (!meal[1] || !/\((Large|Combo|Special)\)$/i.test(d.name)))
+                .sort((a, b) => a.d.eta_minutes - b.d.eta_minutes || a.d.price - b.d.price);
+              if (choice) next = actionFor("add_to_cart", { dish_id: choice.d.id, quantity: 1 });
+              else finalReply = cartItem
+                ? "I couldn't find a matching meal at your cart's restaurant. Would you like other local options?"
+                : "I couldn't find a matching local meal. Would you like to explore alternatives?";
+            } else if (simple && !browsing && !message.includes("suggest") && local.length) {
               const choice = local.find(({ r, d }) => (!cartItem || cartItem === r.id) &&
                 d.name.toLowerCase().includes(simple) && (!options.user.budget || d.price + cartTotal <= options.user.budget));
               if (choice) next = actionFor("add_to_cart", { dish_id: choice.d.id, quantity: 1 });

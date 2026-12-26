@@ -12,7 +12,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createApp } from "../../server/src/app.js";
 import { loadConfig } from "../../server/src/config.js";
 import { createDb, type DbHandle } from "../../server/src/db/client.js";
-import { carts, users } from "../../server/src/db/schema.js";
+import { carts, dishes, users } from "../../server/src/db/schema.js";
 
 interface ToolJsonResult {
   isError: boolean;
@@ -99,6 +99,38 @@ describe("Commerce API + Stateless MCP end-to-end", () => {
       server.close((err) => (err ? reject(err) : resolve())),
     );
     await dbHandle.close();
+  });
+
+  it.each([
+    { city: "Mumbai", message: "get me a light jain lunch", allergens: [] },
+    { city: "Pune", message: "jain food, gluten free", allergens: ["gluten"] },
+  ])("previews a dietary meal in $city without model guesses", async ({ city, message, allergens }) => {
+    const account = await issueToken({ city, diet: "jain", allergens });
+    const [row] = await dbHandle.db.select({ email: users.email }).from(users)
+      .where(eq(users.id, account.user_id));
+    const user = await createAuthRepository(dbHandle.db).findUserByEmail(row!.email);
+    if (!user) throw new Error("Missing dietary test profile");
+    const agent = createAgentService(createChatRepository(dbHandle.db), {
+      model: "unused", inputCostPer1M: 0, outputCostPer1M: 0,
+      async complete() { throw new Error("A structured meal request should not require a model"); },
+    });
+    const result = await agent.runTurn({
+      baseUrl, bearerToken: account.token, sessionId: randomUUID(), user, message,
+    });
+    const calls = result.telemetry.tool_calls;
+    expect(calls).toMatchObject([
+      { tool: "view_cart", is_error: false },
+      { tool: "search_restaurants", is_error: false, args: { city, jain_only: true, safe_only: true } },
+      { tool: "add_to_cart", is_error: false, args: { quantity: 1 } },
+      { tool: "preview_order", is_error: false },
+    ]);
+    expect(calls[1]!.args).not.toHaveProperty("query");
+    const [dish] = await dbHandle.db.select().from(dishes)
+      .where(eq(dishes.id, String(calls[2]!.args.dish_id)));
+    expect(dish).toMatchObject({ vegType: "veg", jainFriendly: true });
+    for (const allergen of allergens) expect(dish!.allergens).not.toContain(allergen);
+    if (message.includes("light")) expect(dish!.name).not.toMatch(/\((Large|Special|Combo)\)$/i);
+    expect(result.reply).toContain("Reply yes");
   });
 
   it("keeps scaled heat and fresh meat choices across catalog pages", async () => {
